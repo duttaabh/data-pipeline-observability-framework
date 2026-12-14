@@ -1,0 +1,59 @@
+pipeline:
+  id: customer_dimension
+  business_name: Customer Dimension
+  description: >-
+    Applies the CRM's daily customer changes to the customer dimension, keeping history (SCD
+    type 2): a changed segment, loyalty tier, email, name or country makes a new version of the
+    customer, valid from the change's business date.
+  owner: customer-data
+  domain: customer
+  schedule: daily, one business date per run, in date order
+  sla_minutes: 30
+  criticality: high
+steps:
+  - id: read_from_source
+    business_name: Ingest customer changes from the CRM
+    description: Copies the day's change file and manifest (and the CRM snapshot, the first time) to bronze.
+    type: python
+    target_table: s3 bronze crm/customers/
+  - id: stage_changes
+    business_name: Check and stage customer changes
+    description: >-
+      Loads the change file into staging with COPY, checks every row, and keeps the clean rows in
+      silver.customer_changes. Bad rows are quarantined.
+    type: sql
+    target_table: silver.customer_changes
+  - id: build_dimension
+    business_name: Build the customer dimension
+    description: >-
+      Builds the dimension's next state in gold_audit.dim_customer: the current dimension (or the
+      CRM snapshot the first time) with the day's changes applied as new versions.
+    type: sql
+    target_table: gold_audit.dim_customer
+    business_definition: >-
+      One row per version of a customer. A version is valid from valid_from (inclusive) to valid_to
+      (exclusive); the current version ends 9999-12-31 and is the only one with is_current true.
+      A change whose full_name, email, segment, loyalty_tier and country equal the current
+      version's makes no new version. Versions of a customer don't overlap or leave gaps.
+  - id: validate
+    business_name: Validate the customer dimension
+    description: Runs the data quality rules on gold_audit.dim_customer. Publish runs only if no blocking rule fails.
+    type: sql
+    target_table: gold_audit.dim_customer
+  - id: ai_validate
+    business_name: AI review of the day's customer changes
+    description: Dataset-level check with Amazon Bedrock of the day's change volume against recent days. Advisory.
+    type: ai
+    target_table: silver.customer_changes
+  - id: publish
+    business_name: Publish the customer dimension
+    description: Replaces gold.dim_customer with the checked state and records the date in gold.dim_customer_loads.
+    type: sql
+    target_table: gold.dim_customer
+  - id: ai_triage
+    business_name: AI triage of failures and warnings
+    description: >-
+      Runs at the end of every run. If a step failed or a rule didn't pass, asks Amazon Bedrock
+      for the likely cause and writes it to obs.run_triage. Doesn't change the run's outcome.
+    type: ai
+    target_table: obs.run_triage

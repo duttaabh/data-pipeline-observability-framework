@@ -1,0 +1,20 @@
+# Connection settings come from environment variables; no secrets in this file.
+# On MWAA the DAG sets the DBT_* variables from the AIRFLOW__OBS__* configuration options.
+#
+# method: iam_role authenticates with the MWAA execution role (Redshift Serverless
+# GetCredentials), so dbt connects as database user "IAMR:<role name>".
+customer_dbt:
+  target: mwaa
+  outputs:
+    mwaa:
+      type: redshift
+      method: iam_role
+      host: "{{ env_var('DBT_REDSHIFT_HOST') }}"
+      port: 5439
+      dbname: "{{ env_var('DBT_REDSHIFT_DATABASE') }}"
+      schema: "{{ env_var('DBT_REDSHIFT_SCHEMA', 'gold_audit') }}"
+      region: "{{ env_var('DBT_AWS_REGION') }}"
+      serverless_work_group: "{{ env_var('DBT_REDSHIFT_WORKGROUP') }}"
+      threads: 2
+      connect_timeout: 30
+      retries: 2

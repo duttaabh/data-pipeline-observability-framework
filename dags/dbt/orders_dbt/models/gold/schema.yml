@@ -1,0 +1,21 @@
+version: 2
+
+models:
+  - name: daily_sales
+    description: >-
+      Daily revenue by store-local order date and country, in local currency, excluding
+      cancelled orders. Built in gold_audit; orders_pipeline's publish step copies a date to
+      gold.daily_sales only after its checks pass.
+    columns:
+      - name: order_date
+        description: Store-local order date.
+      - name: country
+        description: ISO country code.
+      - name: currency
+        description: The country's currency.
+      - name: order_count
+        description: Orders that weren't cancelled.
+      - name: revenue
+        description: Sum of amount for orders that weren't cancelled.
+      - name: avg_order_value
+        description: revenue / order_count, rounded to 2 decimals.

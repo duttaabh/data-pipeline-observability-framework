@@ -1,0 +1,22 @@
+pipeline:
+  id: customer_source_generator
+  business_name: CRM Source System (simulated)
+  description: >-
+    Stands in for the upstream CRM: writes one business date of customer changes (signups and
+    profile changes, as full profiles) and a manifest to the source bucket, and the full customer
+    snapshot once. Defects can be injected for the data quality demos.
+  owner: crm-integration
+  domain: customer
+  schedule: manual, before each customer_dimension run
+  criticality: low
+steps:
+  - id: ensure_snapshot
+    business_name: Write the customer snapshot
+    description: Writes the full snapshot of existing customers once; later runs skip it.
+    type: python
+    target_table: s3 source crm/customers/snapshot/
+  - id: generate_changes
+    business_name: Generate the day's customer changes
+    description: Writes the day's change file, then _manifest.json, which customer_dimension waits for.
+    type: python
+    target_table: s3 source crm/customers/

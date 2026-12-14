@@ -1,0 +1,14 @@
+version: 2
+sources:
+  - name: silver
+    schema: silver
+    tables:
+      - name: orders
+        description: One row per order, loaded by orders_pipeline. order_date is the store-local date.
+  - name: gold
+    schema: gold
+    tables:
+      - name: dim_customer
+        description: >-
+          Customer dimension (SCD type 2) published by customer_dimension. One row per version of a
+          customer, valid from valid_from (inclusive) to valid_to (exclusive).

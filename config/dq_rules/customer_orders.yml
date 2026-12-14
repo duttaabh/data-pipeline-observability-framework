@@ -1,0 +1,82 @@
+# Data quality rules for customer_orders. Specification: docs/data-quality-rules.md
+# Load with `python scripts/warehouse.py load-rules` (no DAG change or redeploy needed).
+pipeline: customer_orders
+rules:
+  # build.validate: the day's gold_audit rows, before publish -------------------------------
+  - id: fct_customer_orders_every_order
+    step: build.validate
+    table: gold_audit.fct_customer_orders
+    type: custom_sql
+    name: Every order of the date is in the fact
+    params:
+      failing_rows_sql: >-
+        select count(*) as failing
+        from silver.orders o
+        left join gold_audit.fct_customer_orders f on f.order_id = o.order_id
+        where o.order_date = cast(:order_date as date) and f.order_id is null
+  - id: fct_customer_orders_one_row_per_order
+    step: build.validate
+    table: gold_audit.fct_customer_orders
+    type: duplicate_key
+    name: One row per order
+    description: A customer with overlapping versions would duplicate their orders.
+    columns: [order_id]
+    params: {order_by: order_ts, filter: "order_date = cast(:order_date as date)"}
+  - id: fct_customer_orders_reconciles
+    step: build.validate
+    table: gold_audit.fct_customer_orders
+    type: aggregate_reconciliation
+    name: Order amounts match silver orders
+    description: Amount per country and status equals the same total computed from silver.
+    params:
+      source_table: silver.orders
+      source_filter: "order_date = cast(:order_date as date)"
+      target_filter: "order_date = cast(:order_date as date)"
+      group_by: [order_date, country, status]
+      measures:
+        - {target: amount, source: "sum(amount)"}
+      tolerance_pct: 0
+  - id: fct_customer_orders_has_customer_version
+    step: build.validate
+    table: gold_audit.fct_customer_orders
+    type: not_null
+    name: Every order has the customer version of its date
+    description: An order without one means the customer is missing from the dimension or the version join is wrong.
+    columns: [customer_sk, customer_segment, customer_loyalty_tier]
+    params: {filter: "order_date = cast(:order_date as date)"}
+  - id: fct_customer_orders_version_valid_on_date
+    step: build.validate
+    table: gold_audit.fct_customer_orders
+    type: custom_sql
+    name: The linked customer version is valid on the order date
+    params:
+      failing_rows_sql: >-
+        select count(*) as failing
+        from gold_audit.fct_customer_orders f
+        join gold.dim_customer d on d.customer_sk = f.customer_sk
+        where f.order_date = cast(:order_date as date)
+          and not (d.valid_from <= f.order_date and f.order_date < d.valid_to)
+  # ai_validate: dataset-level AI checks, before publish -----------------------------------
+  - id: fct_customer_orders_logic
+    step: ai_validate
+    table: gold_audit.fct_customer_orders
+    type: ai_logic_adherence
+    name: Customer orders logic matches its business definition
+    description: Reads the SQL dbt ran and compares it with the business definition. Re-checked only when the SQL, definition, prompt or model changes.
+    params: {dbt_model: fct_customer_orders, definition_step: dbt.fct_customer_orders, input_tables: [silver.orders, gold.dim_customer]}
+  - id: fct_customer_orders_variance
+    step: ai_validate
+    table: gold_audit.fct_customer_orders
+    type: ai_variance
+    name: Orders per customer segment are in line with recent days
+    description: Today's gold_audit rows against the published days in gold.
+    params:
+      history_table: gold.fct_customer_orders
+      date_column: order_date
+      history_runs: 7
+      metrics:
+        orders_not_cancelled: "sum(case when status <> 'cancelled' then 1 else 0 end)"
+        customers: count(distinct customer_id)
+      group_by: customer_segment
+      group_metrics: {orders: count(*), customers: count(distinct customer_id)}
+      holidays: {"2026-12-24": Christmas Eve, "2026-12-25": Christmas Day, "2026-12-26": Boxing Day, "2026-12-31": New Year's Eve, "2027-01-01": New Year's Day}

@@ -1,0 +1,69 @@
+pipeline:
+  id: orders_pipeline
+  business_name: Daily Orders to Revenue
+  description: >-
+    Loads one day of orders (10 million rows by default) from the order source system,
+    cleanses them into silver, and publishes daily revenue by country to gold.
+  owner: data-platform
+  domain: sales
+  schedule: daily, one order date per run
+  sla_minutes: 60
+  criticality: high
+
+steps:
+  - id: read_from_source
+    business_name: Ingest orders from source
+    description: Copies the day's extract (gzip CSV parts and manifest) from the source bucket to bronze.
+    type: python
+    target_table: s3 bronze orders/
+
+  - id: cleanse_conform
+    business_name: Cleanse and conform orders
+    description: Loads the bronze files into staging with COPY, then merges typed rows into silver.orders.
+    type: sql
+    target_table: silver.orders
+
+  - id: aggregate.dbt_build
+    business_name: Build daily revenue (dbt)
+    description: Runs dbt-core to build gold_audit.daily_sales for the run's order date.
+    type: dbt
+    target_table: gold_audit.daily_sales
+
+  - id: dbt.daily_sales
+    business_name: Daily revenue by country (dbt model)
+    description: dbt model daily_sales, run by aggregate.dbt_build.
+    type: dbt_model
+    target_table: gold_audit.daily_sales
+    business_definition: >-
+      Revenue per store-local order date and country, in the country's local currency.
+      Store-local date is the order timestamp shifted by the country's UTC offset.
+      Cancelled orders are excluded; returned orders are included. order_count counts the
+      orders that weren't cancelled, and avg_order_value is revenue / order_count.
+
+  - id: aggregate.validate
+    business_name: Validate daily revenue
+    description: >-
+      Runs the data quality rules on the run's gold_audit rows. Publish runs only if no
+      blocking rule fails.
+    type: sql
+    target_table: gold_audit.daily_sales
+  - id: ai_validate
+    business_name: AI review of the day's data
+    description: >-
+      Dataset-level checks with Amazon Bedrock: transformation logic against its business
+      definition, integrity between layers, variance against recent days, and distribution
+      drift. Advisory unless a rule's severity is error.
+    type: ai
+    target_table: gold_audit.daily_sales
+  - id: publish
+    business_name: Publish daily revenue
+    description: Replaces the run's date in gold.daily_sales with the rows built in gold_audit.
+    type: sql
+    target_table: gold.daily_sales
+  - id: ai_triage
+    business_name: AI triage of failures and warnings
+    description: >-
+      Runs at the end of every run. If a step failed or a rule didn't pass, asks Amazon Bedrock
+      for the likely cause and writes it to obs.run_triage. Doesn't change the run's outcome.
+    type: ai
+    target_table: obs.run_triage

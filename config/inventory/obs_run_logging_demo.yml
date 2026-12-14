@@ -1,0 +1,30 @@
+pipeline:
+  id: obs_run_logging_demo
+  business_name: Run Logging Demo
+  description: >-
+    Phase 2 demo of the shared run logging SDK. A normal run shows a success and a retry;
+    triggering it with fail_publish=true also shows a failure.
+  owner: data-platform
+  domain: platform
+  schedule: manual
+  sla_minutes: 15
+  criticality: low
+
+steps:
+  - id: ingest_orders
+    business_name: Ingest orders from source
+    description: Simulates reading 1,000 orders from the source system.
+    type: python
+    target_table: bronze.orders
+
+  - id: transform_orders
+    business_name: Cleanse and conform orders
+    description: Fails on its first attempt with a simulated transient error, then succeeds on retry.
+    type: python
+    target_table: silver.orders
+
+  - id: publish_orders
+    business_name: Publish order metrics
+    description: Fails when the run is triggered with fail_publish=true.
+    type: python
+    target_table: gold.daily_sales

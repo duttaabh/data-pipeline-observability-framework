@@ -1,0 +1,11 @@
+name: customer_dbt
+version: "0.1.0"
+config-version: 2
+require-dbt-version: [">=1.12.0", "<2.0.0"]
+profile: customer_dbt
+model-paths: ["models"]
+target-path: target
+clean-targets: ["target"]
+# The order date a run builds; customer_orders passes it with --vars.
+vars:
+  order_date: "1970-01-01"

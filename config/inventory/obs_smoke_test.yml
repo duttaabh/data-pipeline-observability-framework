@@ -1,0 +1,21 @@
+pipeline:
+  id: obs_smoke_test
+  business_name: Platform Connectivity Check
+  description: Phase 1 smoke test. Confirms MWAA can reach Redshift (Data API and dbt) and Bedrock.
+  owner: data-platform
+  domain: platform
+  schedule: manual
+  criticality: low
+
+steps:
+  - id: redshift_data_api
+    business_name: Check Redshift Data API access
+    type: python
+
+  - id: dbt_debug
+    business_name: Check dbt connection to Redshift
+    type: dbt
+
+  - id: bedrock_converse
+    business_name: Check Bedrock model access
+    type: ai

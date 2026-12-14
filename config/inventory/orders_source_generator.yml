@@ -1,0 +1,32 @@
+pipeline:
+  id: orders_source_generator
+  business_name: Order Source System (simulated)
+  description: >-
+    Stands in for the upstream order system: writes one day of orders as gzip CSV parts and a
+    manifest to the source bucket, optionally with injected defects for the data quality demos.
+  owner: data-platform
+  domain: sales
+  schedule: manual, before each orders_pipeline run
+  criticality: low
+
+steps:
+  - id: plan_parts
+    business_name: Plan the day's extract files
+    type: python
+
+  - id: ensure_customers
+    business_name: Write the customer reference file
+    type: python
+    target_table: s3 source customers/
+
+  - id: generate_part
+    business_name: Generate an order file part
+    description: Mapped task, one instance per 500,000-row file part.
+    type: python
+    target_table: s3 source orders/
+
+  - id: write_manifest
+    business_name: Mark the extract complete
+    description: Writes _manifest.json, which orders_pipeline waits for.
+    type: python
+    target_table: s3 source orders/

@@ -1,0 +1,199 @@
+# Data quality rules for orders_pipeline. Specification: docs/data-quality-rules.md
+# Load with `python scripts/warehouse.py load-rules` (no DAG change or redeploy needed).
+pipeline: orders_pipeline
+
+rules:
+  # cleanse_conform: the day's extract, before anything reaches silver --------------------
+
+  - id: orders_schema
+    step: cleanse_conform
+    table: staging.orders
+    type: schema_validation
+    name: Source file columns match the contract
+    description: Every part file's header has exactly these columns, in this order.
+    params:
+      contract:
+        - {name: order_id,    type: varchar(36),   nullable: false}
+        - {name: customer_id, type: varchar(20),   nullable: false}
+        - {name: order_ts,    type: timestamp,     nullable: false}
+        - {name: amount,      type: "decimal(14,2)", nullable: false}
+        - {name: currency,    type: varchar(3),    nullable: false}
+        - {name: status,      type: varchar(20),   nullable: false}
+        - {name: country,     type: varchar(2),    nullable: false}
+        - {name: channel,     type: varchar(20),   nullable: true}
+
+  - id: orders_types
+    step: cleanse_conform
+    table: staging.orders
+    type: type_check
+    name: Values have the contract's data types
+
+  - id: orders_required_fields
+    step: cleanse_conform
+    table: staging.orders
+    type: not_null
+    name: Required fields are present
+    columns: [order_id, customer_id, order_ts, amount, currency, status, country]
+
+  - id: orders_known_customer
+    step: cleanse_conform
+    table: staging.orders
+    type: referential_integrity
+    name: Order belongs to a known customer
+    params: {column: customer_id, reference_table: silver.customers, reference_column: customer_id}
+
+  - id: orders_known_country
+    step: cleanse_conform
+    table: staging.orders
+    type: referential_integrity
+    name: Order is from a country we operate in
+    params: {column: country, reference_table: silver.countries, reference_column: country}
+
+  - id: orders_unique_id
+    step: cleanse_conform
+    table: staging.orders
+    type: duplicate_key
+    name: One row per order
+    description: Extra copies of an order_id are quarantined; the latest copy is kept.
+    columns: [order_id]
+    params: {keep: latest, order_by: order_ts}
+
+  - id: orders_status_values
+    step: cleanse_conform
+    table: staging.orders
+    type: accepted_values
+    name: Order status is a known value
+    params: {column: status, values: [placed, shipped, delivered, cancelled, returned]}
+
+  - id: orders_amount_range
+    step: cleanse_conform
+    table: staging.orders
+    type: value_range
+    name: Order amount is plausible
+    description: In local currency, so the upper limit allows for currencies such as JPY and INR.
+    params: {column: amount, min: 0, max: 1000000}
+
+  - id: orders_currency_format
+    step: cleanse_conform
+    table: staging.orders
+    type: regex
+    name: Currency is a 3-letter code
+    params: {column: currency, pattern: "^[A-Z]{3}$"}
+
+  - id: orders_bad_record_ratio
+    step: cleanse_conform
+    table: staging.orders
+    type: bad_record_ratio
+    name: At most 5% of rows are bad
+    description: More than that usually means an upstream problem, so the day isn't loaded.
+    params: {max_pct: 5}
+
+  - id: orders_no_rows_lost
+    step: cleanse_conform
+    table: silver.orders
+    type: source_to_target_count
+    name: Every staged row is loaded or quarantined
+
+  # aggregate.validate: the day's gold_audit rows, before publish -------------------------
+
+  - id: daily_sales_reconciles
+    step: aggregate.validate
+    table: gold_audit.daily_sales
+    type: aggregate_reconciliation
+    name: Daily revenue matches silver orders
+    description: Order count and revenue per country equal the same totals computed from silver.
+    params:
+      source_table: silver.orders
+      source_filter: "status <> 'cancelled' and order_date = cast(:order_date as date)"
+      target_filter: "order_date = cast(:order_date as date)"
+      group_by: [order_date, country]
+      measures:
+        - {target: revenue, source: "sum(amount)"}
+        - {target: order_count, source: "count(*)"}
+      tolerance_pct: 0
+
+  - id: daily_sales_keys_present
+    step: aggregate.validate
+    table: gold_audit.daily_sales
+    type: not_null
+    name: Every daily sales row has a date, country and currency
+    columns: [order_date, country, currency]
+    params: {filter: "order_date = cast(:order_date as date)"}
+
+  - id: daily_sales_one_row_per_country
+    step: aggregate.validate
+    table: gold_audit.daily_sales
+    type: duplicate_key
+    name: One row per date and country
+    columns: [order_date, country]
+    params: {order_by: order_date, filter: "order_date = cast(:order_date as date)"}
+
+  - id: daily_sales_revenue_not_negative
+    step: aggregate.validate
+    table: gold_audit.daily_sales
+    type: value_range
+    name: Daily revenue isn't negative
+    params: {column: revenue, min: 0, filter: "order_date = cast(:order_date as date)"}
+  # ai_validate: dataset-level AI checks on the run's data, before publish -----------------
+  # AI rules default to severity warn (they advise). Set severity: error to let a FAIL block publish.
+  - id: daily_sales_logic
+    step: ai_validate
+    table: gold_audit.daily_sales
+    type: ai_logic_adherence
+    name: Daily revenue logic matches its business definition
+    description: Reads the SQL dbt ran and compares it with the business definition. Re-checked only when the SQL, definition, prompt or model changes.
+    params: {dbt_model: daily_sales, definition_step: dbt.daily_sales, input_tables: [silver.orders]}
+  - id: orders_integrity
+    step: ai_validate
+    table: gold_audit.daily_sales
+    type: ai_integrity_review
+    name: Row and amount differences between layers are explained
+    description: Staging to silver to gold, with the quarantined rows and the deterministic results of the run.
+    params:
+      layers:
+        - name: staging
+          table: staging.orders_checked
+          measures:
+            rows: count(*)
+            order_ids: count(distinct order_id)
+            amount: "sum(case when amount ~ '^-?[0-9]{1,30}([.][0-9]{1,8})?$' then cast(amount as decimal(38,8)) end)"
+        - name: silver_loaded
+          table: silver.orders
+          filter: "pipeline_run_id = cast(:pipeline_run_id as varchar(500))"
+          after_quarantine: true
+          measures: {rows: count(*), order_ids: count(distinct order_id), amount: sum(amount)}
+        - name: silver_not_cancelled
+          table: silver.orders
+          filter: "order_date = cast(:order_date as date) and status <> 'cancelled'"
+          measures: {rows: count(*), amount: sum(amount)}
+        - name: gold_audit
+          table: gold_audit.daily_sales
+          filter: "order_date = cast(:order_date as date)"
+          measures: {rows: sum(order_count), amount: sum(revenue)}
+      quarantine: {amount_field: amount, breakdown: [country, channel], breakdown_table: staging.orders_checked}
+  - id: daily_sales_variance
+    step: ai_validate
+    table: gold_audit.daily_sales
+    type: ai_variance
+    name: Order volume and revenue are in line with recent days
+    description: Today's gold_audit rows against the published days in gold.
+    params:
+      history_table: gold.daily_sales
+      date_column: order_date
+      history_runs: 7
+      metrics: {order_count: sum(order_count)}
+      group_by: country
+      group_metrics: {order_count: sum(order_count), revenue: sum(revenue)}
+      holidays: {"2026-12-24": Christmas Eve, "2026-12-25": Christmas Day, "2026-12-26": Boxing Day, "2026-12-31": New Year's Eve, "2027-01-01": New Year's Day}
+  - id: orders_distribution_drift
+    step: ai_validate
+    table: silver.orders
+    type: ai_distribution_drift
+    name: Order values and categories look like recent days
+    description: Shares of categorical values and amount percentiles per country, against the previous days in silver.
+    params:
+      date_column: order_date
+      history_runs: 7
+      categorical: [currency, status, country, channel]
+      numeric: [amount]
+      numeric_by: country

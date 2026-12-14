@@ -1,0 +1,59 @@
+pipeline:
+  id: customer_orders
+  business_name: Customer Orders
+  description: >-
+    Builds the customer orders fact: one row per order of the date, linked to the customer
+    version that was current on the order's date. Depends on Daily Orders to Revenue and
+    Customer Dimension having published the date.
+  owner: customer-data
+  domain: customer
+  schedule: daily, one order date per run, after both upstream pipelines
+  sla_minutes: 45
+  criticality: high
+steps:
+  - id: check_upstream
+    business_name: Check upstream pipelines
+    description: >-
+      Checks that the latest runs of Daily Orders to Revenue and Customer Dimension for the date
+      succeeded and published it. Fails without retries, naming the upstream that isn't ready.
+    type: sensor
+  - id: build.dbt_build
+    business_name: Build customer orders (dbt)
+    description: Runs dbt-core to build gold_audit.fct_customer_orders for the run's order date.
+    type: dbt
+    target_table: gold_audit.fct_customer_orders
+  - id: dbt.fct_customer_orders
+    business_name: Customer orders fact (dbt model)
+    description: dbt model fct_customer_orders, run by build.dbt_build.
+    type: dbt_model
+    target_table: gold_audit.fct_customer_orders
+    business_definition: >-
+      One row per order of the order date, of every status, cancelled included. Each order is
+      linked to the customer version valid on the order's store-local date: the version of the
+      order's customer_id whose valid_from is on or before order_date and whose valid_to is after
+      order_date. customer_segment and customer_loyalty_tier are that version's segment and
+      loyalty tier. Amount, currency, status, country and channel are the order's, unchanged.
+  - id: build.validate
+    business_name: Validate customer orders
+    description: Runs the data quality rules on the run's gold_audit rows. Publish runs only if no blocking rule fails.
+    type: sql
+    target_table: gold_audit.fct_customer_orders
+  - id: ai_validate
+    business_name: AI review of customer orders
+    description: >-
+      Dataset-level checks with Amazon Bedrock: the model's SQL against its business definition,
+      and order volume per customer segment against recent days. Advisory.
+    type: ai
+    target_table: gold_audit.fct_customer_orders
+  - id: publish
+    business_name: Publish customer orders
+    description: Replaces the run's date in gold.fct_customer_orders with the rows built in gold_audit.
+    type: sql
+    target_table: gold.fct_customer_orders
+  - id: ai_triage
+    business_name: AI triage of failures and warnings
+    description: >-
+      Runs at the end of every run. If a step failed or a rule didn't pass, asks Amazon Bedrock
+      for the likely cause and writes it to obs.run_triage. Doesn't change the run's outcome.
+    type: ai
+    target_table: obs.run_triage

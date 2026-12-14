@@ -1,0 +1,20 @@
+version: 2
+models:
+  - name: fct_customer_orders
+    description: >-
+      One row per order of the run's order date, with the customer version that was valid on the
+      order's store-local date. Built in gold_audit; customer_orders' publish step copies the date
+      to gold.fct_customer_orders only after its checks pass.
+    columns:
+      - name: order_id
+        description: Order identifier, unique.
+      - name: order_date
+        description: Store-local order date.
+      - name: customer_sk
+        description: The customer version valid on order_date (gold.dim_customer.customer_sk).
+      - name: customer_segment
+        description: The customer's segment in that version.
+      - name: customer_loyalty_tier
+        description: The customer's loyalty tier in that version.
+      - name: amount
+        description: Order amount in local currency, as in silver.orders.

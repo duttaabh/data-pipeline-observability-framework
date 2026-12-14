@@ -1,0 +1,24 @@
+version: 2
+
+sources:
+  - name: silver
+    schema: silver
+    description: Cleansed, conformed orders loaded by orders_pipeline's cleanse_conform step.
+    tables:
+      - name: orders
+        description: One row per order. Grows by one day (10 million rows by default) per pipeline run.
+        columns:
+          - name: order_id
+            description: Order identifier, unique.
+          - name: order_ts
+            description: When the order was placed, in UTC.
+          - name: order_date
+            description: Store-local date of the order (order_ts shifted by the country's UTC offset).
+          - name: amount
+            description: Order amount in the country's local currency.
+          - name: currency
+            description: ISO currency code; one currency per country.
+          - name: status
+            description: placed, shipped, delivered, cancelled or returned.
+          - name: country
+            description: ISO country code of the store.

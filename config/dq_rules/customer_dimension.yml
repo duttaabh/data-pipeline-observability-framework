@@ -1,0 +1,164 @@
+# Data quality rules for customer_dimension. Specification: docs/data-quality-rules.md
+# Load with `python scripts/warehouse.py load-rules` (no DAG change or redeploy needed).
+pipeline: customer_dimension
+rules:
+  # stage_changes: the day's change file, before anything reaches silver ---------------------
+  - id: customer_changes_schema
+    step: stage_changes
+    table: staging.customer_changes
+    type: schema_validation
+    name: Change file columns match the contract
+    description: The change file's header has exactly these columns, in this order.
+    params:
+      contract:
+        - {name: customer_id,  type: varchar(20),  nullable: false}
+        - {name: change_type,  type: varchar(10),  nullable: false}
+        - {name: full_name,    type: varchar(100), nullable: false}
+        - {name: email,        type: varchar(200), nullable: false}
+        - {name: segment,      type: varchar(20),  nullable: false}
+        - {name: loyalty_tier, type: varchar(20),  nullable: false}
+        - {name: country,      type: varchar(2),   nullable: false}
+        - {name: signup_date,  type: date,         nullable: false}
+        - {name: changed_at,   type: timestamp,    nullable: false}
+  - id: customer_changes_types
+    step: stage_changes
+    table: staging.customer_changes
+    type: type_check
+    name: Values have the contract's data types
+  - id: customer_changes_required
+    step: stage_changes
+    table: staging.customer_changes
+    type: not_null
+    name: Required fields are present
+    columns: [customer_id, change_type, full_name, email, segment, loyalty_tier, country, signup_date, changed_at]
+  - id: customer_changes_change_type
+    step: stage_changes
+    table: staging.customer_changes
+    type: accepted_values
+    name: Change type is new or update
+    params: {column: change_type, values: [new, update]}
+  - id: customer_changes_segment
+    step: stage_changes
+    table: staging.customer_changes
+    type: accepted_values
+    name: Segment is a known value
+    params: {column: segment, values: [consumer, small_business, corporate]}
+  - id: customer_changes_loyalty_tier
+    step: stage_changes
+    table: staging.customer_changes
+    type: accepted_values
+    name: Loyalty tier is a known value
+    params: {column: loyalty_tier, values: [none, bronze, silver, gold, platinum]}
+  - id: customer_changes_email
+    step: stage_changes
+    table: staging.customer_changes
+    type: regex
+    name: Email looks like an email address
+    params: {column: email, pattern: "^[^@ ]+@[^@ ]+[.][a-z]{2,}$"}
+  - id: customer_changes_country
+    step: stage_changes
+    table: staging.customer_changes
+    type: referential_integrity
+    name: Customer is in a country we operate in
+    params: {column: country, reference_table: silver.countries, reference_column: country}
+  - id: customer_changes_one_per_customer
+    step: stage_changes
+    table: staging.customer_changes
+    type: duplicate_key
+    name: One change per customer per day
+    description: >-
+      The CRM sends a customer's latest profile once a day. Extra rows for a customer are
+      quarantined and the latest one is kept.
+    columns: [customer_id]
+    params: {keep: latest, order_by: changed_at}
+  - id: customer_changes_bad_record_ratio
+    step: stage_changes
+    table: staging.customer_changes
+    type: bad_record_ratio
+    name: At most 2% of change rows are bad
+    description: More than that usually means a problem in the CRM extract, so the day isn't applied.
+    params: {max_pct: 2}
+  - id: customer_changes_no_rows_lost
+    step: stage_changes
+    table: silver.customer_changes
+    type: source_to_target_count
+    name: Every staged change is kept or quarantined
+  # validate: the dimension's next state, before publish ------------------------------------
+  - id: dim_customer_keys_present
+    step: validate
+    table: gold_audit.dim_customer
+    type: not_null
+    name: Every version has its keys and validity dates
+    columns: [customer_sk, customer_id, valid_from, valid_to, segment, loyalty_tier, country]
+  - id: dim_customer_unique_version_key
+    step: validate
+    table: gold_audit.dim_customer
+    type: duplicate_key
+    name: Every version has its own key
+    columns: [customer_sk]
+    params: {order_by: valid_from}
+  - id: dim_customer_one_current_version
+    step: validate
+    table: gold_audit.dim_customer
+    type: duplicate_key
+    name: One current version per customer
+    columns: [customer_id]
+    params: {order_by: valid_from, filter: is_current}
+  - id: dim_customer_versions_contiguous
+    step: validate
+    table: gold_audit.dim_customer
+    type: custom_sql
+    name: A customer's versions don't overlap or leave gaps
+    description: Each version ends on the day the next one starts.
+    params:
+      failing_rows_sql: >-
+        select count(*) as failing from (
+          select valid_to, lead(valid_from) over (partition by customer_id order by valid_from) as next_from
+          from gold_audit.dim_customer) v
+        where v.next_from is not null and v.next_from <> v.valid_to
+  - id: dim_customer_valid_range
+    step: validate
+    table: gold_audit.dim_customer
+    type: custom_sql
+    name: Every version ends after it starts
+    params:
+      failing_rows_sql: "select count(*) as failing from gold_audit.dim_customer where valid_from >= valid_to"
+  - id: dim_customer_changes_applied
+    step: validate
+    table: gold_audit.dim_customer
+    type: custom_sql
+    name: Every change of the day is in the customer's current version
+    params:
+      failing_rows_sql: >-
+        select count(*) as failing
+        from silver.customer_changes c
+        left join gold_audit.dim_customer d on d.customer_id = c.customer_id and d.is_current
+        where c.business_date = cast(:business_date as date)
+          and (d.customer_id is null or d.attributes_hash <> c.attributes_hash)
+  - id: dim_customer_no_customer_lost
+    step: validate
+    table: gold_audit.dim_customer
+    type: custom_sql
+    name: No customer disappears from the dimension
+    params:
+      failing_rows_sql: >-
+        select count(*) as failing
+        from (select distinct customer_id from gold.dim_customer) g
+        left join (select distinct customer_id from gold_audit.dim_customer) a on a.customer_id = g.customer_id
+        where a.customer_id is null
+  # ai_validate: dataset-level AI check of the day's changes -------------------------------
+  - id: customer_changes_variance
+    step: ai_validate
+    table: silver.customer_changes
+    type: ai_variance
+    name: Signups and profile changes are in line with recent days
+    description: The day's applied changes against the earlier business dates in silver.
+    params:
+      date_column: business_date
+      date_run_value: business_date
+      history_runs: 7
+      metrics:
+        changes: count(*)
+        new_customers: "sum(case when change_type = 'new' then 1 else 0 end)"
+      group_by: segment
+      group_metrics: {changes: count(*)}

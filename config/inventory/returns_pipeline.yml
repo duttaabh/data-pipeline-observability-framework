@@ -1,0 +1,25 @@
+# Demo scenario 13: a pipeline that is in the job inventory but has no DAG deployed, so it never
+# runs. The Pipeline Dashboard shows it as NEVER_RUN (missing). Remove this file when a real
+# returns pipeline exists, or add its DAG.
+pipeline:
+  id: returns_pipeline
+  business_name: Daily Returns and Refunds
+  description: >-
+    Loads the day's returns from the order source system and publishes refunds by country.
+    Planned; no DAG is deployed yet.
+  owner: data-platform
+  domain: sales
+  schedule: daily, one order date per run
+  sla_minutes: 60
+  criticality: medium
+steps:
+  - id: read_returns
+    business_name: Ingest returns from source
+    description: Copies the day's returns extract to bronze.
+    type: python
+    target_table: s3 bronze returns/
+  - id: publish_refunds
+    business_name: Publish daily refunds
+    description: Builds and publishes daily refunds by country.
+    type: sql
+    target_table: gold.daily_refunds
