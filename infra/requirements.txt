@@ -1,0 +1,4 @@
+aws-cdk-lib==2.279.0
+constructs==10.8.1
+# Builds the obs_sdk wheel that MWAA installs (see obs_infra/python_packages.py).
+setuptools==84.2.1

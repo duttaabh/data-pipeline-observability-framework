@@ -1,0 +1,8 @@
+{
+  "name": "obs-poc-infra",
+  "private": true,
+  "description": "Pins the CDK CLI version that matches aws-cdk-lib in requirements.txt. Run it with `npx cdk ...`.",
+  "devDependencies": {
+    "aws-cdk": "2.1150.0"
+  }
+}

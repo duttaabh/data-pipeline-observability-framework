@@ -1,0 +1,35 @@
+{
+  "app": "python3 app.py",
+  "watch": {
+    "include": [
+      "**"
+    ],
+    "exclude": [
+      "README.md",
+      "cdk*.json",
+      "**/__pycache__",
+      "tests",
+      ".venv"
+    ]
+  },
+  "context": {
+    "obs:vpcCidr": "10.40.0.0/16",
+    "obs:mwaaEnvironmentName": "obs-poc",
+    "obs:airflowVersion": "3.3.1",
+    "obs:mwaaPythonVersion": "3.12",
+    "obs:mwaaEnvironmentClass": "mw1.small",
+    "obs:mwaaMinWorkers": 1,
+    "obs:mwaaMaxWorkers": 2,
+    "obs:mwaaWebserverAccessMode": "PUBLIC_ONLY",
+    "obs:redshiftNamespace": "obs-poc",
+    "obs:redshiftWorkgroup": "obs-poc",
+    "obs:redshiftDatabase": "analytics",
+    "obs:redshiftBaseCapacity": 8,
+    "obs:redshiftMaxCapacity": 16,
+    "obs:bedrockModelId": "us.anthropic.claude-sonnet-5-5",
+    "obs:removalPolicy": "retain",
+    "obs:ordersRowsPerDay": 10000000,
+    "obs:ordersBackfillDays": 7,
+    "obs:quicksightEnabled": true
+  }
+}

@@ -1,0 +1,7 @@
+# Local test dependencies for DAGs, matching MWAA's Airflow 3.3.1 on Python 3.12.
+# Install from the repo root: uv pip install -r requirements-dev.txt   (or pip install -r ...)
+--constraint https://raw.githubusercontent.com/apache/airflow/constraints-3.3.1/constraints-3.12.txt
+apache-airflow==3.3.1
+apache-airflow-providers-amazon
+pytest
+-e ./sdk[test]
