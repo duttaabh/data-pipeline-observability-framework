@@ -1,0 +1,10 @@
+"""Names of the obs tables the SDK reads and writes (DDL in sql/ddl/)."""
+
+JOB_INVENTORY = "obs.job_inventory"
+RUN_EVENTS = "obs.run_events"
+RUN_LOGS = "obs.run_logs"
+DQ_RULES = "obs.dq_rules"
+DQ_STATS = "obs.dq_stats"
+DQ_LOGS = "obs.dq_logs"
+BAD_RECORDS = "dq.bad_records"
+RUN_TRIAGE = "obs.run_triage"
